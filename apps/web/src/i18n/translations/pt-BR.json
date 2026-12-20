@@ -13324,16 +13324,7 @@
   "e91952ce5869d80c": "agora",
   "216ab7514aea1d61": "Começar sem agente",
   "3ea437f214bc0c1d": "Voltar",
-  "b089e0792d542bed": [
-    "O T3 Code coleta dados de uso do produto pseudonimizados para melhorar o app. Para recusar, consulte a",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "política de privacidade"
-    },
-    "."
-  ],
+  "ab3f75198bc99876": "O T3 Code não envia dados de uso nem rastreamentos, a menos que você os ative com variáveis de ambiente.",
   "b33f35083757b42c": [
     "Consulte a",
     " ",
@@ -19339,7 +19330,7 @@
   ],
   "f21837892a7c1322": "Veja seus agentes, importe projetos e configure seu celular.",
   "4caaafb5bd6e5556": "Jurídico",
-  "3f03f3e80b3c8c28": "Como tratamos seus dados, incluindo os dados de uso do produto pseudonimizados que o T3 Code coleta.",
+  "162ba328cffeaf26": "O T3 Code não envia dados de uso nem rastreamentos, a menos que você os ative com variáveis de ambiente.",
   "839480a750be0623": ["Como tratamos seus dados. ", ["telemetryOff"]],
   "54519fa37a8ba2b2": "Avisos de dependências, recursos e ferramentas opcionais usados pelo T3 Code.",
   "e39a57514be028e9": "Revisar",

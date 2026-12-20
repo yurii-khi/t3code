@@ -533,7 +533,9 @@ export const make = Effect.gen(function* () {
         manualInstall,
         disabledByEnv: config.disableAutoUpdate,
         hasUpdateFeedConfig:
-          Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
+          (Option.isSome(appUpdateYmlConfig) && !officialFeed) ||
+          mockUpdates ||
+          policy.feedUrl !== undefined,
       }),
     );
   });
