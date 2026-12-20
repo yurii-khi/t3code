@@ -1,4 +1,4 @@
-// Production T3 Connect public configuration, the same values the store builds embed.
-export const CLERK_PUBLISHABLE_KEY = "pk_live_Y2xlcmsudDMuY29kZXMk";
-export const CLERK_RELAY_JWT_TEMPLATE = "t3-relay";
-export const RELAY_URL = "https://relay.t3.codes";
+// Unconfigured by default in this build so cloud auth and relay access stay strictly opt-in.
+export const CLERK_PUBLISHABLE_KEY: string | null = null;
+export const CLERK_RELAY_JWT_TEMPLATE: string | null = null;
+export const RELAY_URL: string | null = null;
