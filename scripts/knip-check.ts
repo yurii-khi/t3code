@@ -168,7 +168,14 @@ export const knipCheck = Effect.fn("knipCheck")(function* (input: {
             preprocessorOptions,
             ...(Option.isSome(current) ? ["--cache", "--cache-location", cacheDir] : []),
           ],
-          { cwd, stdin: "inherit", stdout: "inherit", stderr: "inherit" },
+          {
+            cwd,
+            env: { T3CODE_MOBILE_APP_ID: "com.example.t3code" },
+            extendEnv: true,
+            stdin: "inherit",
+            stdout: "inherit",
+            stderr: "inherit",
+          },
         ),
       );
       return yield* handle.exitCode;

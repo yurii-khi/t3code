@@ -129,6 +129,7 @@ function ensureRetryOnActive(): void {
 }
 
 const readRelayClerkToken = async () => {
+  if (!CLERK_RELAY_JWT_TEMPLATE) return null;
   markStartupPhase("Clerk relay token started");
   try {
     return (await nativeClerk().getToken(CLERK_RELAY_JWT_TEMPLATE)) ?? null;
@@ -167,6 +168,7 @@ function deactivate(): void {
 }
 
 function restoreClerkSession(): Promise<void> {
+  if (!CLERK_PUBLISHABLE_KEY) return Promise.resolve();
   markStartupPhase("Clerk restore started");
   return nativeClerk()
     .configure(CLERK_PUBLISHABLE_KEY)
@@ -175,6 +177,11 @@ function restoreClerkSession(): Promise<void> {
 
 /** Configures Clerk and restores a stored session. Call once at app start; later calls share it. */
 export function startCloudAccount(): Promise<void> {
+  if (!CLERK_PUBLISHABLE_KEY) {
+    deactivate();
+    appAtomRegistry.set(cloudAccountLoadedAtom, true);
+    return Promise.resolve();
+  }
   ensureRetryOnActive();
   started ??= restoreClerkSession()
     .then(() => {
@@ -198,6 +205,10 @@ export async function presentCloudAccount(
   onAccountSignedIn?: (accountId: string) => void,
   onDismiss?: () => void,
 ): Promise<void> {
+  if (!CLERK_PUBLISHABLE_KEY) {
+    onDismiss?.();
+    return;
+  }
   await startCloudAccount();
   const before = appAtomRegistry.get(cloudAccountAtom)?.userId ?? null;
   nativeClerk().presentAccount(

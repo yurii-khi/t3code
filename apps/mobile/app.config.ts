@@ -18,15 +18,39 @@ const runtimeVersionPolicy =
 
 const personalTeamBundleIdentifier = repoEnv.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
 const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+const ANDROID_PACKAGE_PATTERN = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/;
 
-// Compiled into the native project. Without a relay, Observe's native side could dispatch to
-// Expo's own ingest before observe.ts turns it off; `.invalid` never resolves (RFC 6761).
-const observeEndpointUrl = repoEnv.T3CODE_RELAY_URL?.trim()
-  ? new URL("/v1/mobile/observe", repoEnv.T3CODE_RELAY_URL.trim()).toString()
+const baseAppId = repoEnv.T3CODE_MOBILE_APP_ID?.trim();
+const variantSuffix =
+  APP_VARIANT === "development" ? ".dev" : APP_VARIANT === "preview" ? ".preview" : "";
+const androidPackage =
+  repoEnv.T3CODE_ANDROID_PACKAGE?.trim() || (baseAppId ? `${baseAppId}${variantSuffix}` : "");
+const iosBundleIdentifier = isIosPersonalTeamBuild
+  ? (personalTeamBundleIdentifier ?? "")
+  : repoEnv.T3CODE_IOS_BUNDLE_ID?.trim() || (baseAppId ? `${baseAppId}${variantSuffix}` : "");
+const iosAppleTeamId = repoEnv.T3CODE_IOS_APPLE_TEAM_ID?.trim() || undefined;
+const relyingParty = repoEnv.T3CODE_MOBILE_RELYING_PARTY?.trim() || undefined;
+const hostedAppHost = repoEnv.T3CODE_HOSTED_APP_HOST?.trim() || undefined;
+
+const crashReportingEnabled =
+  repoEnv.T3CODE_MOBILE_CRASH_REPORTS_ENABLED === "1" && Boolean(repoEnv.T3CODE_RELAY_URL?.trim());
+// Compiled into the native project. Without an explicit opt-in relay, Observe's native side could
+// dispatch to Expo's own ingest before observe.ts turns it off; `.invalid` never resolves (RFC 6761).
+const observeEndpointUrl = crashReportingEnabled
+  ? new URL("/v1/mobile/observe", repoEnv.T3CODE_RELAY_URL!.trim()).toString()
   : "https://observe.invalid";
+
+const updatesUrl = repoEnv.T3CODE_MOBILE_UPDATES_URL?.trim();
+const updatesEnabled = repoEnv.T3CODE_MOBILE_UPDATES_ENABLED === "1" && Boolean(updatesUrl);
 
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
+
+if (!androidPackage || !ANDROID_PACKAGE_PATTERN.test(androidPackage)) {
+  throw new Error(
+    "Set T3CODE_MOBILE_APP_ID (or T3CODE_ANDROID_PACKAGE) to a reverse-DNS identifier such as com.example.t3code before building.",
+  );
+}
 
 if (
   isIosPersonalTeamBuild &&
@@ -35,6 +59,12 @@ if (
 ) {
   throw new Error(
     "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID must be a reverse-DNS identifier such as com.example.t3code when T3CODE_IOS_PERSONAL_TEAM=1.",
+  );
+}
+
+if (!iosBundleIdentifier || !IOS_BUNDLE_IDENTIFIER_PATTERN.test(iosBundleIdentifier)) {
+  throw new Error(
+    "Set T3CODE_MOBILE_APP_ID (or T3CODE_IOS_BUNDLE_ID) to a reverse-DNS identifier such as com.example.t3code before building.",
   );
 }
 
@@ -75,25 +105,16 @@ const VARIANT_CONFIG = {
   development: {
     appName: "T3 Code Dev",
     scheme: "t3code-dev",
-    iosBundleIdentifier: "com.t3tools.t3code.dev",
-    androidPackage: "com.t3tools.t3code.dev",
-    relyingParty: "clerk.t3.codes",
     assets: DEVELOPMENT_ASSETS,
   },
   preview: {
     appName: "T3 Code Preview",
     scheme: "t3code-preview",
-    iosBundleIdentifier: "com.t3tools.t3code.preview",
-    androidPackage: "com.t3tools.t3code.preview",
-    relyingParty: "clerk.t3.codes",
     assets: PREVIEW_ASSETS,
   },
   production: {
     appName: "T3 Code",
     scheme: "t3code",
-    iosBundleIdentifier: "com.t3tools.t3code",
-    androidPackage: "com.t3tools.t3code",
-    relyingParty: "clerk.t3.codes",
     assets: RELEASE_ASSETS,
   },
 } as const;
@@ -112,11 +133,10 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 }
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
-// Copied thread links open the app. app.t3.codes/.well-known lists every variant's identifiers.
-const HOSTED_APP_HOST = "app.t3.codes";
-const iosBundleIdentifier = isIosPersonalTeamBuild
-  ? personalTeamBundleIdentifier!
-  : variant.iosBundleIdentifier;
+const iosAssociatedDomains = [
+  ...(relyingParty ? [`applinks:${relyingParty}`, `webcredentials:${relyingParty}`] : []),
+  ...(hostedAppHost ? [`applinks:${hostedAppHost}`] : []),
+];
 
 const dmSansFonts = {
   regular: "@expo-google-fonts/dm-sans/400Regular/DMSans_400Regular.ttf",
@@ -249,26 +269,27 @@ const config: ExpoConfig = {
   orientation: "portrait",
   icon: variant.assets.appIcon,
   userInterfaceStyle: "automatic",
-  updates: {
-    enabled: repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
-    url: "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
-    checkAutomatically: "ON_LOAD",
-    fallbackToCacheTimeout: 0,
-  },
+  updates: updatesEnabled
+    ? {
+        enabled: true,
+        url: updatesUrl,
+        checkAutomatically: "ON_LOAD",
+        fallbackToCacheTimeout: 0,
+      }
+    : {
+        enabled: false,
+        checkAutomatically: "NEVER",
+        fallbackToCacheTimeout: 0,
+      },
   ios: {
     icon: variant.assets.iosIcon,
     supportsTablet: true,
     requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
-    // Avoid Personal Team fallback: it cannot sign App Groups, Apple sign-in or push entitlements.
-    appleTeamId: "ARK85ZXQ4Z",
-    associatedDomains: [
-      `applinks:${variant.relyingParty}`,
-      `webcredentials:${variant.relyingParty}`,
-      `applinks:${HOSTED_APP_HOST}`,
-    ],
+    ...(iosAppleTeamId ? { appleTeamId: iosAppleTeamId } : {}),
+    ...(iosAssociatedDomains.length > 0 ? { associatedDomains: iosAssociatedDomains } : {}),
     entitlements: {
-      "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],
+      "keychain-access-groups": [`$(AppIdentifierPrefix)${iosBundleIdentifier}`],
     },
     infoPlist: {
       UISupportedInterfaceOrientations: [
@@ -303,7 +324,7 @@ const config: ExpoConfig = {
   },
   android: {
     icon: variant.assets.appIcon,
-    package: variant.androidPackage,
+    package: androidPackage,
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),
@@ -319,14 +340,18 @@ const config: ExpoConfig = {
     predictiveBackGestureEnabled: true,
     // expo-sensors declares this for its pedometer, which the app does not use.
     blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
-    intentFilters: [
-      {
-        action: "VIEW",
-        autoVerify: true,
-        data: [{ scheme: "https", host: HOSTED_APP_HOST, pathPrefix: "/threads/" }],
-        category: ["BROWSABLE", "DEFAULT"],
-      },
-    ],
+    ...(hostedAppHost
+      ? {
+          intentFilters: [
+            {
+              action: "VIEW",
+              autoVerify: true,
+              data: [{ scheme: "https", host: hostedAppHost, pathPrefix: "/threads/" }],
+              category: ["BROWSABLE", "DEFAULT"],
+            },
+          ],
+        }
+      : {}),
   },
   web: {
     favicon: variant.assets.appIcon,
@@ -507,16 +532,21 @@ const config: ExpoConfig = {
     EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID,
     EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME,
     observability: {
-      tracesUrl: repoEnv.EXPO_PUBLIC_OTLP_TRACES_URL ?? "https://api.axiom.co/v1/traces",
+      crashReportsEnabled: crashReportingEnabled,
+      tracesUrl: repoEnv.EXPO_PUBLIC_OTLP_TRACES_URL ?? null,
       tracesDataset: repoEnv.EXPO_PUBLIC_OTLP_TRACES_DATASET ?? null,
       tracesToken: repoEnv.EXPO_PUBLIC_OTLP_TRACES_TOKEN ?? null,
     },
     eas: {
-      projectId: "d763fcb8-d37c-41ea-a773-b54a0ab4a454",
+      ...(repoEnv.T3CODE_MOBILE_EAS_PROJECT_ID?.trim()
+        ? { projectId: repoEnv.T3CODE_MOBILE_EAS_PROJECT_ID.trim() }
+        : {}),
       observe: { endpointUrl: observeEndpointUrl },
     },
   },
-  owner: "pingdotgg",
+  ...(repoEnv.T3CODE_MOBILE_EAS_OWNER?.trim()
+    ? { owner: repoEnv.T3CODE_MOBILE_EAS_OWNER.trim() }
+    : {}),
   experiments: {
     // Metro only runs babel-plugin-react-compiler when this is set; see src/reactCompilerCoverage.test.ts.
     reactCompiler: true,

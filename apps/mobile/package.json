@@ -188,8 +188,16 @@
         "expo-network",
         "expo-sharing"
       ],
+      "android": {
+        "exclude": [
+          "expo-observe",
+          "expo-app-metrics"
+        ]
+      },
       "ios": {
         "exclude": [
+          "expo-observe",
+          "expo-app-metrics",
           "react-native-pdf-jsi"
         ]
       }
