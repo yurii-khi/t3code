@@ -1,5 +1,7 @@
 # Product usage data and diagnostics
 
+> This build sends no usage events or relay traces unless you opt in through the launch environment. Usage events need `T3CODE_TELEMETRY_ENABLED=true` plus `T3CODE_TELEMETRY_KEY` and `T3CODE_TELEMETRY_HOST`; relay traces need `T3CODE_TELEMETRY_ENABLED=true` and trace credentials. The rest of this page describes upstream T3 Code's defaults.
+
 T3 Code sends lightweight product usage events and relay connection traces to keep the app reliable and fast. Prompts, responses, file contents, and credentials are never included (unless you explicitly approve an [agent feedback](#agent-feedback) card with conversation text attached).
 
 ## Product usage events

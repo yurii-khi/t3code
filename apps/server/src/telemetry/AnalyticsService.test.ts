@@ -102,23 +102,21 @@ const recordTwentyEvents = Effect.gen(function* () {
 const analyticsLayerWith = (
   client: HttpClient.HttpClient,
   policy?: ManagedPolicyDocument,
-  telemetryEnv: { readonly T3CODE_TELEMETRY_ENABLED?: boolean } = {
+  telemetryEnv: {
+    readonly T3CODE_TELEMETRY_ENABLED?: boolean;
+    readonly T3CODE_TELEMETRY_KEY?: string;
+    readonly T3CODE_TELEMETRY_HOST?: string;
+  } = {
     T3CODE_TELEMETRY_ENABLED: true,
+    T3CODE_TELEMETRY_KEY: "phc_test_key",
+    T3CODE_TELEMETRY_HOST: "http://localhost",
   },
 ) =>
   AnalyticsService.layer.pipe(
     Layer.provideMerge(
       ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-retry-" }),
     ),
-    Layer.provide(
-      ConfigProvider.layer(
-        ConfigProvider.fromUnknown({
-          ...telemetryEnv,
-          T3CODE_TELEMETRY_KEY: "phc_test_key",
-          T3CODE_TELEMETRY_HOST: "http://localhost",
-        }),
-      ),
-    ),
+    Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(telemetryEnv))),
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(HostProcess.Platform, "win32"),
@@ -193,6 +191,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         batches.flat().map((event) => event.event),
         ["test.allowed"],
       );
+    }),
+  );
+
+  it.effect("sends nothing unless the environment opts in and names an ingest", () =>
+    Effect.gen(function* () {
+      for (const telemetryEnv of [
+        { T3CODE_TELEMETRY_KEY: "phc_test_key", T3CODE_TELEMETRY_HOST: "http://localhost" },
+        { T3CODE_TELEMETRY_ENABLED: true },
+      ]) {
+        const batches = yield* sendFor(
+          1,
+          respondWithStatus(204),
+          recordTwentyEvents,
+          undefined,
+          telemetryEnv,
+        ).pipe(Effect.provideService(HostProcess.Environment, {}));
+        assert.deepEqual(batches, []);
+      }
     }),
   );
 

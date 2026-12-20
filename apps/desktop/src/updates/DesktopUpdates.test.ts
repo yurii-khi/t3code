@@ -60,6 +60,29 @@ describe("DesktopUpdates", () => {
     }),
   );
 
+  it.effect("never updates from upstream's published releases", () =>
+    Effect.gen(function* () {
+      const checkWithFeedOwner = (owner: string) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            return (yield* updates.check("menu")).checked;
+          }),
+        ).pipe(
+          Effect.provide(
+            makeHarness({
+              env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+              appUpdateYml: `provider: github\nowner: ${owner}\nrepo: t3code\n`,
+            }).layer,
+          ),
+        );
+
+      assert.isTrue(yield* checkWithFeedOwner("example"));
+      assert.isFalse(yield* checkWithFeedOwner("pingdotgg"));
+    }),
+  );
+
   it.effect("checks an extracted AppImage without allowing a local or remote install", () => {
     const harness = makeHarness({
       platform: "linux",
