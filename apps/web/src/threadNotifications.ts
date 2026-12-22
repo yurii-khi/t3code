@@ -1,5 +1,5 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type { ClientSettings } from "@t3tools/contracts/settings";
+import type { ClientSettings, NotificationEvents } from "@t3tools/contracts/settings";
 import { msg, type Msg } from "gt-react";
 
 import completionUrl from "./assets/notification-completion.mp3";
@@ -12,6 +12,11 @@ export const NOTIFICATION_MODE_LABELS = {
   sound: msg("Sound only"),
   "notifications-and-sound": msg("Notifications with sound"),
 } satisfies Record<NotificationMode, string | Msg>;
+
+export const NOTIFICATION_EVENTS_LABELS = {
+  all: msg({ context: "notification events setting, alert on all events" })`Everything`,
+  "needs-me": msg("Only when a thread needs me"),
+} satisfies Record<NotificationEvents, string | Msg>;
 
 export function hasNotificationSound(mode: NotificationMode) {
   return mode === "sound" || mode === "notifications-and-sound";

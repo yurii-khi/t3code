@@ -1,9 +1,11 @@
+import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createThreadNotificationGate,
   isSnoozedForNotification,
   RELEASED_COMPLETION_GRACE_MS,
+  shouldNotifyForThreadEvent,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
 
@@ -165,4 +167,30 @@ describe("isSnoozedForNotification", () => {
   ])("a completion %s is suppressed: %s", (_name, shell, completedAt, now, expected) => {
     expect(isSnoozedForNotification(shell, completedAt, now)).toBe(expected);
   });
+});
+
+describe("shouldNotifyForThreadEvent", () => {
+  const expectedByStatus = {
+    input: true,
+    approval: true,
+    request: true,
+    action: true,
+    failed: false,
+    limited: false,
+    ready: false,
+    working: false,
+    waiting: false,
+    preparing: false,
+    connecting: false,
+    reconnecting: false,
+    offline: false,
+  } satisfies Record<ThreadListStatus, boolean>;
+
+  it.each(Object.entries(expectedByStatus) as ReadonlyArray<readonly [ThreadListStatus, boolean]>)(
+    "under needs-me, status %s alerts: %s",
+    (status, expected) => {
+      expect(shouldNotifyForThreadEvent("needs-me", status)).toBe(expected);
+      expect(shouldNotifyForThreadEvent("all", status)).toBe(true);
+    },
+  );
 });

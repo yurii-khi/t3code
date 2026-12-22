@@ -15,7 +15,36 @@ import { startGuideRunNotifications } from "./PullRequestGuideRunCoordinator";
 
 const guides = vi.hoisted(() => ({
   family: null as unknown as (key: string) => unknown,
+  notificationMode: "notifications-and-sound" as
+    | "off"
+    | "notifications"
+    | "sound"
+    | "notifications-and-sound",
+  notificationEvents: "all" as "all" | "needs-me",
+  sound: vi.fn(),
+  toast: vi.fn(),
 }));
+vi.mock(import("~/hooks/useSettings"), async (original) => ({
+  ...(await original()),
+  getClientSettings: (() => ({
+    notificationMode: guides.notificationMode,
+    notificationEvents: guides.notificationEvents,
+  })) as never,
+}));
+vi.mock(import("~/threadNotifications"), async (original) => ({
+  ...(await original()),
+  playNotificationSound: guides.sound,
+}));
+vi.mock(import("../../ui/toast"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    toastManager: {
+      ...actual.toastManager,
+      add: guides.toast as never,
+    },
+  };
+});
 vi.mock(import("~/state/pullRequests"), async (original) => {
   const actual = await original();
   return {
@@ -44,6 +73,9 @@ const running = {
 const idle = { guide: null, run: null } as unknown as PullRequestReviewGuideResult;
 
 function setup() {
+  vi.clearAllMocks();
+  guides.notificationMode = "notifications-and-sound";
+  guides.notificationEvents = "all";
   useGuideRunStore.setState({ watches: {} });
   const registry = AtomRegistry.make();
   const refresh = vi.spyOn(registry, "refresh");
@@ -150,5 +182,62 @@ it("lets a status read slower than the poll interval finish", async () => {
   } as unknown as PullRequestReviewGuideResult);
   await vi.advanceTimersByTimeAsync(0);
   expect(useGuideRunStore.getState().watches[key]).toBe(undefined);
+  stop();
+});
+
+it("holds back guide sounds, toasts, and system notifications when notificationEvents is needs-me", () => {
+  const sent: Array<string> = [];
+  class FakeNotification extends EventTarget {
+    static permission = "granted";
+    constructor(title: string) {
+      super();
+      sent.push(title);
+    }
+  }
+  let focused = false;
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  vi.stubGlobal("Notification", FakeNotification);
+  vi.stubGlobal("document", {
+    visibilityState: "visible",
+    hasFocus: () => focused,
+    querySelector: () => null,
+  });
+  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+
+  const { registry, stop, watch } = setup();
+  guides.notificationEvents = "needs-me";
+
+  const atom1 = guideAtom(`${environmentId}:1`);
+  registry.set(atom1, AsyncResult.success(running));
+  watch(1);
+  registry.set(
+    atom1,
+    AsyncResult.success({
+      guide: { generatedAt: "2026-12-01T00:00:00.000Z" },
+      run: null,
+    } as unknown as PullRequestReviewGuideResult),
+  );
+  expect(useGuideRunStore.getState().watches[guideRunKey(environmentId, reference(1))]).toBe(
+    undefined,
+  );
+
+  focused = true;
+  const atom2 = guideAtom(`${environmentId}:2`);
+  registry.set(atom2, AsyncResult.success(running));
+  watch(2);
+  registry.set(
+    atom2,
+    AsyncResult.success({
+      guide: null,
+      run: { _tag: "Failed", failedAt: "2026-12-01T00:00:00.000Z", detail: "boom" },
+    } as unknown as PullRequestReviewGuideResult),
+  );
+  expect(useGuideRunStore.getState().watches[guideRunKey(environmentId, reference(2))]).toBe(
+    undefined,
+  );
+
+  expect(guides.sound).not.toHaveBeenCalled();
+  expect(guides.toast).not.toHaveBeenCalled();
+  expect(sent).toEqual([]);
   stop();
 });

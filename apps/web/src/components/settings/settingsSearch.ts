@@ -878,6 +878,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("notification sound alert completion input approval desktop")],
   },
   {
+    id: "notification-events",
+    title: msg("Notification events"),
+    to: "/settings/general",
+    searchTerms: [
+      msg("notification alert sound toast blocked question approval guest action completion"),
+    ],
+  },
+  {
     id: "in-app-notifications",
     title: msg("In-app notifications"),
     to: "/settings/general",

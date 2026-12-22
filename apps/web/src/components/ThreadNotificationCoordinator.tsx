@@ -41,6 +41,7 @@ import {
 import {
   createThreadNotificationGate,
   isSnoozedForNotification,
+  shouldNotifyForThreadEvent,
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
@@ -86,6 +87,7 @@ export function startThreadNotifications(
       threadId: ThreadId;
       notification: Notification;
       visitedAtMs: number;
+      status: ThreadListStatus;
     }
   >();
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
@@ -99,6 +101,7 @@ export function startThreadNotifications(
   const trackNotification = (
     environmentId: EnvironmentId,
     thread: EnvironmentThreadShell,
+    status: ThreadListStatus,
     notification: Notification,
   ) => {
     const tag = threadNotificationTag(environmentId, thread.id);
@@ -108,6 +111,7 @@ export function startThreadNotifications(
       threadId: thread.id,
       notification,
       visitedAtMs: visitedAtMs(thread),
+      status,
     });
     setNotificationBadge(pending.size);
   };
@@ -120,19 +124,36 @@ export function startThreadNotifications(
     pending.delete(tag);
     setNotificationBadge(pending.size);
   };
-  // Toast ids by thread key, so hiding or opening a thread, or removing its environment, closes them.
-  const openToasts = new Map<string, Array<ToastId>>();
+  // Toast entries by thread key, so hiding, opening, or filtering closes only matching ones.
+  const openToasts = new Map<
+    string,
+    Array<{ readonly id: ToastId; readonly status: ThreadListStatus }>
+  >();
   const forgetToast = (key: string, toastId: ToastId) => {
-    const remaining = (openToasts.get(key) ?? []).filter((id) => id !== toastId);
+    const remaining = (openToasts.get(key) ?? []).filter((entry) => entry.id !== toastId);
     if (remaining.length === 0) openToasts.delete(key);
     else openToasts.set(key, remaining);
   };
-  const closeToasts = (shouldClose: (key: string) => boolean) => {
-    for (const [key, toastIds] of openToasts) {
-      if (!shouldClose(key)) continue;
-      for (const toastId of toastIds) toastManager.close(toastId);
-      openToasts.delete(key);
+  const closeToasts = (shouldClose: (key: string, status: ThreadListStatus) => boolean) => {
+    for (const [key, toasts] of openToasts) {
+      const remaining = [];
+      for (const toast of toasts) {
+        if (shouldClose(key, toast.status)) toastManager.close(toast.id);
+        else remaining.push(toast);
+      }
+      if (remaining.length === 0) openToasts.delete(key);
+      else openToasts.set(key, remaining);
     }
+  };
+  const dismissThreadAlerts = (environmentId: EnvironmentId, threadId: ThreadId) => {
+    const key = threadKey({ environmentId, threadId });
+    closeToasts((toastKey) => toastKey === key);
+    const tag = threadNotificationTag(environmentId, threadId);
+    const entry = pending.get(tag);
+    if (entry === undefined) return;
+    entry.notification.close();
+    pending.delete(tag);
+    setNotificationBadge(pending.size);
   };
   const activeThread = () =>
     (router.state.matches.at(-1)?.params ?? {}) as {
@@ -145,14 +166,16 @@ export function startThreadNotifications(
     const opened = threadKey({ environmentId, threadId });
     closeToasts((key) => key === opened);
   };
-  // A notification shown before the tag filter turned on must not stay on screen. While hiding,
-  // one whose thread left the live list (archived) cannot be judged, so it closes too.
+  // A notification shown before the tag filter or event filter tightened must not stay on screen.
+  // While hiding, one whose thread left the live list (archived) cannot be judged, so it closes too.
   const closeHiddenPending = () => {
     const hidden = registry.get(environmentThreadShells.hiddenThreadKeysAtom);
     const live = registry.get(environmentThreadShells.anyEnvironmentHidingAtom)
       ? new Set(registry.get(environmentThreadShells.threadRefsAtom).map(threadKey))
       : null;
-    const shouldClose = (key: string) => {
+    const events = getClientSettings().notificationEvents;
+    const shouldClose = (key: string, status: ThreadListStatus) => {
+      if (!shouldNotifyForThreadEvent(events, status)) return true;
       const ref = parseThreadKey(key);
       const state = watched.get(ref.environmentId)?.previous.get(ref.threadId);
       return (
@@ -164,7 +187,7 @@ export function startThreadNotifications(
     closeToasts(shouldClose);
     const count = pending.size;
     for (const [tag, entry] of pending) {
-      if (!shouldClose(threadKey(entry))) continue;
+      if (!shouldClose(threadKey(entry), entry.status)) continue;
       entry.notification.close();
       pending.delete(tag);
     }
@@ -190,7 +213,15 @@ export function startThreadNotifications(
         .has(threadKey({ environmentId, threadId: thread.id }))
     )
       return;
-    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
+    const {
+      notificationMode: mode,
+      notificationEvents,
+      inAppNotificationsEnabled,
+    } = getClientSettings();
+    if (!shouldNotifyForThreadEvent(notificationEvents, status)) {
+      dismissThreadAlerts(environmentId, thread.id);
+      return;
+    }
     const active = activeThread();
     const title =
       kind === "completion"
@@ -205,9 +236,13 @@ export function startThreadNotifications(
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
     if (hasNotificationSound(mode)) {
-      void playNotificationSound(kind, () =>
-        hasNotificationSound(getClientSettings().notificationMode),
-      );
+      void playNotificationSound(kind, () => {
+        const current = getClientSettings();
+        return (
+          hasNotificationSound(current.notificationMode) &&
+          shouldNotifyForThreadEvent(current.notificationEvents, status)
+        );
+      });
     }
     const threadRef = { environmentId, threadId: thread.id };
     // A thread watched in its own focused window needs no toast or OS notification.
@@ -254,7 +289,7 @@ export function startThreadNotifications(
           },
         },
       });
-      openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), toastId]);
+      openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), { id: toastId, status }]);
       return;
     }
     if (
@@ -276,7 +311,7 @@ export function startThreadNotifications(
         // Windows drops clicks after a toast moves into Notification Center.
         requireInteraction: kind === "completion" && windows,
       });
-      trackNotification(environmentId, thread, notification);
+      trackNotification(environmentId, thread, status, notification);
       notification.addEventListener("click", () => {
         notification.close();
         if (revealThreadPopout(threadRef)) return;
