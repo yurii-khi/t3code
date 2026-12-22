@@ -3,6 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
+import { getMessages } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
@@ -10,6 +11,7 @@ import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.lo
 
 const state = vi.hoisted(() => ({
   mode: "notifications",
+  events: "all" as "all" | "needs-me",
   inApp: false,
   toast: vi.fn(),
   closeToast: vi.fn(),
@@ -87,6 +89,7 @@ vi.mock(import("../hooks/useSettings"), async (original) => ({
   }) as never,
   getClientSettings: (() => ({
     notificationMode: state.mode,
+    notificationEvents: state.events,
     inAppNotificationsEnabled: state.inApp,
     sidebarProjectGroupingMode: "repository",
     sidebarProjectGroupingOverrides: {},
@@ -226,6 +229,7 @@ function setup() {
   const testRegistry = registry;
   stack.defer(() => testRegistry.dispose());
   state.mode = "notifications";
+  state.events = "all";
   state.inApp = false;
   state.settingsListeners.clear();
   useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
@@ -531,4 +535,267 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   );
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+});
+
+it("holds back completions, failures, and usage limits under needs-me while alerting blocking cards and awaited-work questions", async () => {
+  await using app = setup();
+  state.mode = "notifications-and-sound";
+  state.inApp = true;
+  state.events = "needs-me";
+  app.setEnvironmentIds(["one"]);
+  app.start();
+  state.badge.mockClear();
+
+  // Unfocused completion never slips through as OS notification, sound, or badge.
+  state.shells.set(
+    "one",
+    shell({
+      latestTurn: { turnId: "done", state: "completed", completedAt: "2026-09-13T07:01:00.000Z" },
+    }),
+  );
+  await getMessages();
+  await Promise.resolve();
+  expect(TestNotification.sent).toEqual([]);
+  expect(state.sound).not.toHaveBeenCalled();
+  expect(state.badge).not.toHaveBeenCalledWith(expect.any(Number));
+
+  // Focused completion never slips through as an in-app toast; a focused question still toasts.
+  focused = true;
+  state.shells.set(
+    "one",
+    shell({ latestTurn: { turnId: "done-2", state: "running", completedAt: null } }),
+  );
+  state.shells.set(
+    "one",
+    shell({
+      latestTurn: { turnId: "done-2", state: "completed", completedAt: "2026-09-13T07:02:00.000Z" },
+    }),
+  );
+  await getMessages();
+  await Promise.resolve();
+  expect(state.toast).not.toHaveBeenCalled();
+  expect(state.sound).not.toHaveBeenCalled();
+
+  state.shells.set("one", shell({ hasPendingUserInput: true, pendingRequestId: "q-focused" }));
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
+  expect(state.toast).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Input needed" }));
+  state.toast.mockClear();
+  state.sound.mockClear();
+
+  focused = false;
+  // Failures and usage limits are also held back.
+  state.shells.set(
+    "one",
+    shell({ latestTurn: { turnId: "fail", state: "error", completedAt: null } }),
+  );
+  state.shells.set("one", {
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            latestTurn: { turnId: "limit", state: "error", completedAt: null },
+          }),
+          lastErrorClass: "usage_limit" as const,
+        },
+      ],
+    }),
+  });
+  await getMessages();
+  await Promise.resolve();
+  expect(TestNotification.sent).toEqual([]);
+  expect(state.toast).not.toHaveBeenCalled();
+  expect(state.sound).not.toHaveBeenCalled();
+  expect(state.badge).not.toHaveBeenCalledWith(expect.any(Number));
+
+  // Pending question while the thread also awaits background work still alerts.
+  state.shells.set("one", {
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            hasPendingUserInput: true,
+            pendingRequestId: "q-awaited",
+            latestTurn: {
+              turnId: "awaited",
+              state: "completed",
+              completedAt: "2026-09-13T07:03:00.000Z",
+            },
+          }),
+          pendingBackgroundTasks: [{ taskId: "build", kind: "command" as const, awaited: true }],
+        },
+      ],
+    }),
+  });
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent[0]?.title).toBe("Input needed");
+  expect(state.sound).toHaveBeenCalledTimes(1);
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+});
+
+it("closes held-back OS alerts and toasts when switching to needs-me while keeping blocking ones", async () => {
+  await using app = setup();
+  let nextToastId = 0;
+  state.toast.mockImplementation(() => `toast-${(nextToastId += 1)}`);
+  state.mode = "notifications-and-sound";
+  state.inApp = true;
+  state.events = "all";
+  app.setEnvironmentIds(["one"]);
+  state.shells.set("one", shell({ id: "done-os" }, { id: "ask-os" }));
+  app.start();
+
+  // Unfocused: one completion alert and one approval alert are open, badge is 2.
+  state.shells.set(
+    "one",
+    shell(
+      {
+        id: "done-os",
+        latestTurn: { turnId: "done", state: "completed", completedAt: "2026-09-13T07:01:00.000Z" },
+      },
+      { id: "ask-os", hasPendingApprovals: true, pendingRequestId: "approval-os" },
+    ),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  expect(state.badge).toHaveBeenLastCalledWith(2);
+  const [doneNotification, askNotification] = TestNotification.sent;
+
+  state.events = "needs-me";
+  app.changeSettings();
+  expect(doneNotification!.close).toHaveBeenCalled();
+  expect(askNotification!.close).not.toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+
+  // Focused: one completion toast and one input toast are open; switching closes only the completion toast.
+  state.events = "all";
+  app.changeSettings();
+  focused = true;
+  state.shells.set(
+    "one",
+    shell(
+      {
+        id: "done-os",
+        latestTurn: { turnId: "done-2", state: "running", completedAt: null },
+      },
+      { id: "ask-os", hasPendingApprovals: true, pendingRequestId: "approval-os" },
+    ),
+  );
+  state.shells.set(
+    "one",
+    shell(
+      {
+        id: "done-os",
+        latestTurn: {
+          turnId: "done-2",
+          state: "completed",
+          completedAt: "2026-09-13T07:02:00.000Z",
+        },
+      },
+      { id: "ask-os", hasPendingUserInput: true, pendingRequestId: "input-toast" },
+    ),
+  );
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(2));
+
+  state.events = "needs-me";
+  app.changeSettings();
+  expect(state.closeToast).toHaveBeenCalledWith("toast-1");
+  expect(state.closeToast).not.toHaveBeenCalledWith("toast-2");
+});
+
+it("dismisses a thread's earlier blocking alert, toast, and badge when a held-back event arrives", async () => {
+  await using app = setup();
+  let nextToastId = 0;
+  state.toast.mockImplementation(() => `toast-${(nextToastId += 1)}`);
+  state.mode = "notifications-and-sound";
+  state.inApp = true;
+  state.events = "needs-me";
+  app.setEnvironmentIds(["one"]);
+  state.shells.set("one", shell({ id: "t-os" }, { id: "t-toast" }));
+  app.start();
+
+  // Unfocused: action alert sets badge to 1; unvisited completion is held back and clears it.
+  state.shells.set("one", {
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            id: "t-os",
+            latestTurn: {
+              turnId: "action-turn",
+              state: "completed",
+              completedAt: "2026-09-13T07:01:00.000Z",
+            },
+          }),
+          pendingBackgroundTasks: [
+            { taskId: "login", kind: "command" as const, awaited: true, needsUserAction: true },
+          ],
+        },
+        toV2ThreadShell({ ...thread, id: "t-toast" }),
+      ],
+    }),
+  });
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  const actionNotification = TestNotification.sent[0]!;
+
+  state.shells.set(
+    "one",
+    shell(
+      {
+        id: "t-os",
+        latestTurn: {
+          turnId: "done-turn",
+          state: "completed",
+          completedAt: "2026-09-13T07:02:00.000Z",
+        },
+      },
+      { id: "t-toast" },
+    ),
+  );
+  await getMessages();
+  await Promise.resolve();
+  expect(TestNotification.sent).toHaveLength(1);
+  expect(actionNotification.close).toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+
+  // Focused: input toast opens; subsequent held-back failure closes the old toast without adding a new one.
+  focused = true;
+  state.shells.set(
+    "one",
+    shell(
+      {
+        id: "t-os",
+        latestTurn: {
+          turnId: "done-turn",
+          state: "completed",
+          completedAt: "2026-09-13T07:02:00.000Z",
+        },
+      },
+      { id: "t-toast", hasPendingUserInput: true, pendingRequestId: "q-toast" },
+    ),
+  );
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
+
+  state.shells.set(
+    "one",
+    shell(
+      {
+        id: "t-os",
+        latestTurn: {
+          turnId: "done-turn",
+          state: "completed",
+          completedAt: "2026-09-13T07:02:00.000Z",
+        },
+      },
+      { id: "t-toast", latestTurn: { turnId: "fail-turn", state: "error", completedAt: null } },
+    ),
+  );
+  await getMessages();
+  await Promise.resolve();
+  expect(state.toast).toHaveBeenCalledTimes(1);
+  expect(state.closeToast).toHaveBeenCalledWith("toast-1");
 });

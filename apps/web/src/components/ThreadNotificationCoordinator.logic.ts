@@ -1,9 +1,24 @@
+import type { NotificationEvents } from "@t3tools/contracts/settings";
 import {
   effectiveSnoozed,
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
+import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 
 export type ThreadNotificationKind = "input" | "completion";
+
+export function shouldNotifyForThreadEvent(
+  events: NotificationEvents,
+  status: ThreadListStatus,
+): boolean {
+  return (
+    events !== "needs-me" ||
+    status === "input" ||
+    status === "approval" ||
+    status === "request" ||
+    status === "action"
+  );
+}
 
 export interface ThreadNotificationObservation {
   /** Status and request key, or status and run without a request, while the thread needs attention. */

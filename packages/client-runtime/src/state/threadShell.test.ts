@@ -564,6 +564,19 @@ describe("v2 thread shell lists", () => {
     const plain = waiting({});
     expect(isThreadWorking(plain)).toBe(true);
     expect(resolveThreadListStatus(plain)).toBe("waiting");
+    // A pending question still wins over awaited background work, so notifications treat it as input.
+    const questionWhileAwaiting = presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      status: "completed",
+      pendingRuntimeRequest: {
+        kind: "user_input",
+        id: RuntimeRequestId.make("question-awaited"),
+        blocking: false,
+        createdAt: DateTime.makeUnsafe("2026-12-07T10:30:00.000Z"),
+      },
+      pendingBackgroundTasks: [{ taskId: "login", kind: "command", awaited: true }],
+    });
+    expect(resolveThreadListStatus(questionWhileAwaiting)).toBe("input");
     const login = waiting({ needsUserAction: true });
     expect(isThreadWorking(login)).toBe(false);
     // No question to answer, so the list says it needs you rather than asking for input.
